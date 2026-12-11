@@ -1,0 +1,4 @@
+mujoco>=3.2
+numpy>=1.26
+openai>=1.40
+pytest>=8
