@@ -18,7 +18,8 @@ from pathlib import Path
 from armagent.sim import TableTop, fetch_model
 from armagent.tasks import make_tasks, layout
 
-METHODS = {"one_shot": 1, "agent": 4}  # rounds of code the model may write
+# method -> (rounds of code the model may write, refuse a DONE that follows an error)
+METHODS = {"one_shot": (1, False), "agent": (4, False), "agent_must_fix": (4, True)}
 
 
 def episode(job):
@@ -40,14 +41,16 @@ def episode(job):
         from armagent.agent import solve
         client = OpenAI(base_url=base_url, api_key=os.environ.get("OPENAI_API_KEY", "none"), timeout=300)
         try:
-            ep = solve(client, model, env, task.instruction, max_rounds=METHODS[method])
+            rounds, must_fix = METHODS[method]
+            ep = solve(client, model, env, task.instruction, max_rounds=rounds, must_fix=must_fix)
         except Exception as e:  # a failed model call is a failed episode, not a crashed run
             from armagent.agent import Episode
             ep = Episode(errors=[f"model: {e}"])
     end = env.describe()
     ep.success = bool(task.check(start, end))
     return {"task": task_name, "seed": seed, "method": method, "success": ep.success, "rounds": ep.rounds,
-            "actions": ep.actions, "errors": ep.errors, "seconds": round(ep.seconds, 2),
+            "actions": ep.actions, "errors": ep.errors, "done_after_error": ep.done_after_error,
+            "seconds": round(ep.seconds, 2),
             "tokens": ep.prompt_tokens + ep.completion_tokens, "code": ep.code, "end": end}
 
 
@@ -59,6 +62,8 @@ def summarize(rows):
             "success_rate": round(100 * sum(r["success"] for r in rows) / max(1, len(rows)), 1),
             "per_task": {k: f"{sum(v)}/{len(v)}" for k, v in per_task.items()},
             "episodes_with_error": sum(1 for r in rows if r["errors"]),
+            "solved_despite_error": sum(1 for r in rows if r["errors"] and r["success"]),
+            "said_done_after_error": sum(1 for r in rows if r.get("done_after_error")),
             "mean_rounds": round(statistics.mean(r["rounds"] for r in rows), 2),
             "median_seconds": round(statistics.median(r["seconds"] for r in rows), 1),
             "mean_tokens": round(statistics.mean(r["tokens"] for r in rows))}
@@ -69,7 +74,7 @@ def main(argv=None):
     ap.add_argument("--base-url", default=os.environ.get("OPENAI_BASE_URL", "http://localhost:11434/v1"))
     ap.add_argument("--model", default=os.environ.get("MODEL", "qwen2.5:1.5b"))
     ap.add_argument("--seeds", type=int, default=10)
-    ap.add_argument("--methods", default="one_shot,agent")
+    ap.add_argument("--methods", default="one_shot,agent,agent_must_fix")
     ap.add_argument("--tasks", default="")
     ap.add_argument("--oracle", action="store_true")
     ap.add_argument("--smoke", action="store_true")

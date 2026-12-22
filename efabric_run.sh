@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full run on one GPU: serve an open coding model with vLLM, then 9 tasks x 20 layouts for both methods.
+# Full run on one GPU: serve an open coding model with vLLM, then 9 tasks x 20 layouts for all three methods.
 set -eo pipefail
 MODEL=${MODEL:-Qwen/Qwen2.5-Coder-7B-Instruct}
 pip install -q "vllm>=0.6.4"

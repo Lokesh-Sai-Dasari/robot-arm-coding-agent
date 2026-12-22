@@ -24,6 +24,9 @@ Functions you can call:
   place_on(name)      # put the held block on top of another block
 The module `math` is available. Do not import anything. Reply with one ```python block."""
 
+NOT_DONE = ("Your last program stopped with an error ({error}), so the instruction is not finished. The scene now looks "
+            "like this:\n{scene}\n\nReply with a ```python block that fixes the problem and continues from this state.")
+
 FEEDBACK = ("Your code ran. {error}The scene now looks like this:\n{scene}\n\nIf the instruction is now fully done, "
             "reply with just DONE. Otherwise reply with a ```python block that continues from this state.")
 
@@ -43,6 +46,7 @@ class Episode:
     completion_tokens: int = 0
     seconds: float = 0.0
     code: list = field(default_factory=list)
+    done_after_error: int = 0   # times the model replied DONE straight after a program that stopped with an error
 
 
 def extract_code(text: str) -> str:
@@ -52,9 +56,12 @@ def extract_code(text: str) -> str:
 
 def run_code(code: str, env: TableTop, line_limit: int = 200_000) -> str:
     """Execute generated code against the scene. Returns '' or a one-line error the model can read."""
+    def place(x, y):  # a named function, so a wrong call reads "place() takes 2 positional arguments but 3 were given"
+        return env.place(float(x), float(y))
+
     api = {"objects": lambda: list(env.blocks), "position": lambda n: tuple(map(float, env.block_pos(n))),
            "zone": lambda n: tuple(env.zones[n]), "zones": lambda: list(env.zones),
-           "pick": env.pick, "place": lambda x, y: env.place(float(x), float(y)), "place_on": env.place_on,
+           "pick": env.pick, "place": place, "place_on": env.place_on,
            "math": math, "__builtins__": SAFE_BUILTINS}
     count = [0]
 
@@ -92,22 +99,35 @@ def _ask(client, model, msgs, ep):
     return resp.choices[0].message.content or ""
 
 
-def solve(client, model: str, env: TableTop, instruction: str, max_rounds: int = 1) -> Episode:
-    """max_rounds=1 is the one-shot baseline; >1 lets the model look at the result and continue."""
+def solve(client, model: str, env: TableTop, instruction: str, max_rounds: int = 1, must_fix: bool = False) -> Episode:
+    """max_rounds=1 is the one-shot baseline; >1 lets the model look at the result and continue.
+
+    must_fix=True refuses a DONE that comes straight after a program that stopped with an error: the model is told
+    the task is not finished and has to write a fix (each refusal uses up one round).
+    """
     t0 = time.perf_counter()
     ep = Episode()
     msgs = [{"role": "system", "content": API_DOC},
             {"role": "user", "content": f"Scene:\n{json.dumps(env.describe())}\nZones: {json.dumps(env.zones)}\n\n"
                                         f"Instruction: {instruction}"}]
+    last_err = ""
     for _ in range(max_rounds):
         reply = _ask(client, model, msgs, ep)
         ep.rounds += 1
         if ep.rounds > 1 and reply.strip().upper().startswith("DONE"):
+            if last_err:
+                ep.done_after_error += 1
+                if must_fix:
+                    msgs += [{"role": "assistant", "content": reply},
+                             {"role": "user", "content": NOT_DONE.format(error=last_err,
+                                                                         scene=json.dumps(env.describe()))}]
+                    continue
             break
         code = extract_code(reply)
         ep.code.append(code)
         err = run_code(code, env) if code else "No ```python block found in your reply."
         env.settle(300)
+        last_err = err
         if err:
             ep.errors.append(err)
         msgs += [{"role": "assistant", "content": reply},

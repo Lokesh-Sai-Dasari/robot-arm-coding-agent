@@ -22,18 +22,22 @@ the table, then write more code.
 - **Hand-written reference solutions** for every task pass on every layout, so a failure is the model's failure
   and not an unfair task.
 
-## Two methods
+## Three methods
 
 | Method | What the model gets |
 |---|---|
 | One shot | The scene and the instruction; it writes one program, which runs once |
 | Agent | The same, then after each program runs it sees any error and the new scene, and may write up to 3 more programs or reply DONE |
+| Agent, must fix | The agent, except that a DONE sent straight after a program that stopped with an error is refused: the model is told the task is not finished and has to write a fix |
+
+The run also counts how often the model says DONE right after its own program failed, and how often an episode
+with an error still ends in success.
 
 ## Run it
 
 ```bash
 pip install -r requirements.txt
-pytest -q                                          # 10 tests: physics, rules, sandbox, task checks
+pytest -q                                          # 12 tests: physics, rules, sandbox, task checks, feedback loop
 python run_eval.py --oracle --seeds 10             # reference solutions on 90 layouts
 ollama pull qwen2.5:1.5b && python run_eval.py --smoke
 bash efabric_run.sh                                # full run: vLLM + Qwen2.5-Coder-7B, 9 tasks x 20 layouts
